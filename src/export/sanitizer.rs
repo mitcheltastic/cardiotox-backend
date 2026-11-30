@@ -43,8 +43,8 @@ pub fn sanitize_latin1(input: &str) -> String {
             // Typographical quotes and apostrophes
             '\u{2018}' | '\u{2019}' | '\u{201B}' | '`' => out.push('\''),
             '\u{201C}' | '\u{201D}' | '\u{201F}' => out.push('"'),
-            // Dashes and hyphens
-            '\u{2013}' | '\u{2014}' | '\u{2015}' => out.push('-'),
+            // Dashes, hyphens and minus signs
+            '\u{2013}' | '\u{2014}' | '\u{2015}' | '\u{2212}' => out.push('-'),
             // Bullets and symbols
             '\u{2022}' | '\u{2023}' | '\u{25E6}' => out.push('*'),
             '\u{2026}' => out.push_str("..."),

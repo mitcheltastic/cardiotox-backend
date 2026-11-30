@@ -251,7 +251,6 @@ pub fn normalize_export_data(
     if let Some(ratios_arr) = pred.input.as_array() {
         for (i, val) in ratios_arr.iter().enumerate() {
             let ratio = val.as_f64().unwrap_or(1.0);
-            let change_pct = (ratio - 1.0) * 100.0;
             let name = if i < STANDARD_BIOMARKER_NAMES.len() {
                 STANDARD_BIOMARKER_NAMES[i].to_string()
             } else {
@@ -264,6 +263,15 @@ pub fn normalize_export_data(
             let raw_val = raw_metrics
                 .and_then(|m| m.get(&name))
                 .and_then(|v| v.as_f64());
+
+            let sign = if let Some(ctrl) = control_val {
+                if ctrl < 0.0 { -1.0 } else { 1.0 }
+            } else if name.eq_ignore_ascii_case("vrest") || name.eq_ignore_ascii_case("max_dv") {
+                -1.0
+            } else {
+                1.0
+            };
+            let change_pct = (ratio - sign) * 100.0;
 
             biomarkers.push(BiomarkerRow {
                 name,
@@ -512,7 +520,9 @@ mod tests {
         let pred = RawPredictionDbRow {
             id: Uuid::new_v4(),
             user_id: Some(Uuid::new_v4()),
-            input: json!([0.62, 0.99, 1.0, -1.0, 1.4, 1.5, -0.6, 1.05, 1.0, 1.1, 1.05]),
+            input: json!([
+                0.62, 0.99, 1.0, -1.0000, 1.4, 1.5, -0.8569, 1.05, 1.0, 1.1, 1.05
+            ]),
             predicted_tier: Some("Low".to_string()),
             probabilities: Some(json!([
                 {"label": "low", "confidence": 0.85},
@@ -560,9 +570,68 @@ mod tests {
         assert_eq!(export_data.biomarkers.len(), 11);
         assert_eq!(export_data.biomarkers[0].name, "qNet");
         assert!((export_data.biomarkers[0].change_pct - (-38.0)).abs() < 1e-4);
+        assert_eq!(export_data.biomarkers[3].name, "vrest");
+        assert!((export_data.biomarkers[3].change_pct - 0.0).abs() < 1e-4); // -1.0000 -> 0.00%
+        assert_eq!(export_data.biomarkers[6].name, "max_dv");
+        assert!((export_data.biomarkers[6].change_pct - 14.31).abs() < 1e-2); // -0.8569 -> +14.31%
         assert!(export_data.has_shap);
         assert_eq!(export_data.shap_contributions.len(), 2);
         assert_eq!(export_data.shap_contributions[0].feature, "qNet");
+    }
+
+    #[test]
+    fn test_biomarker_change_pct_sign_handling() {
+        let now = OffsetDateTime::now_utc();
+        let job_id = Uuid::new_v4();
+        // Test with control_raw present:
+        let pred = RawPredictionDbRow {
+            id: Uuid::new_v4(),
+            user_id: Some(Uuid::new_v4()),
+            input: json!([1.2, 1.0, 1.0, -0.9, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, 1.0]),
+            predicted_tier: Some("Low".to_string()),
+            probabilities: None,
+            latency_ms: None,
+            prediction_set: None,
+            recommended_action: None,
+            is_ambiguous: None,
+            out_of_distribution: None,
+            alpha: None,
+            q_hat: None,
+            created_at: now,
+            source: "pipeline".to_string(),
+            job_id: Some(job_id),
+            job_input_mode: None,
+            job_request: None,
+        };
+
+        let sim_job = RawSimJobDbRow {
+            id: job_id,
+            status: "done".to_string(),
+            input_mode: None,
+            sim_params: None,
+            ratios: None,
+            sim_result: Some(json!({
+                "control_metrics": {
+                    "qNet": 0.5,       // positive -> sign = +1.0
+                    "vrest": -85.0,    // negative -> sign = -1.0
+                },
+                "raw_metrics": {
+                    "qNet": 0.6,
+                    "vrest": -76.5,
+                }
+            })),
+            explanation: None,
+            sim_latency_ms: None,
+            traces_evicted_at: None,
+        };
+
+        let data = normalize_export_data(pred, None, Some(sim_job));
+        // qNet: ratio 1.2, ctrl 0.5 > 0 -> (1.2 - 1.0) * 100 = +20.0%
+        assert!((data.biomarkers[0].change_pct - 20.0).abs() < 1e-4);
+        // vrest: ratio -0.9, ctrl -85.0 < 0 -> (-0.9 - (-1.0)) * 100 = +10.0%
+        assert!((data.biomarkers[3].change_pct - 10.0).abs() < 1e-4);
+        // max_dv: ratio -1.0, ctrl missing -> falls back to name "max_dv" sign -1.0 -> (-1.0 - (-1.0)) * 100 = 0.0%
+        assert!((data.biomarkers[6].change_pct - 0.0).abs() < 1e-4);
     }
 
     #[test]
