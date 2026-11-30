@@ -38,6 +38,7 @@ pub fn router() -> Router<AppState> {
         .route("/history/explanations", get(my_explanations))
         .route("/history/summary", get(my_summary))
         .route("/history/runs/{prediction_id}", get(get_run_detail))
+        .route("/history/runs/{prediction_id}/export", get(crate::export::export_run))
 }
 
 pub(crate) fn normalize_tier(raw: &str) -> String {

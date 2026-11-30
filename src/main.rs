@@ -12,6 +12,7 @@ mod telemetry;
 mod admin;
 mod pipeline;
 mod retention;
+mod export;
 
 use axum::{response::IntoResponse, routing::get, Router};
 use axum_login::AuthManagerLayerBuilder;
@@ -145,7 +146,8 @@ async fn main() -> anyhow::Result<()> {
             axum::http::Method::POST,
             axum::http::Method::DELETE,
         ])
-        .allow_headers([axum::http::header::CONTENT_TYPE]);
+        .allow_headers([axum::http::header::CONTENT_TYPE])
+        .expose_headers([axum::http::header::CONTENT_DISPOSITION]);
 
     let trace_layer = TraceLayer::new_for_http()
         .make_span_with(|request: &axum::http::Request<_>| {

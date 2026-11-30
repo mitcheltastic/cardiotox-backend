@@ -31,3 +31,5 @@ tracing = "^0.1"
 tracing-subscriber = { version = "^0.3", features = ["env-filter", "json"] }
 uuid = { version = "1.23.4", features = ["v4", "serde"] }
 validator = { version = "0.20.0", features = ["derive"] }
+pdf-writer = "0.15.0"
+rust_xlsxwriter = { version = "0.104.0", default-features = false }

@@ -367,6 +367,22 @@ Returns lightweight dashboard statistics for the current user.
   }
   ```
 
+#### GET `/api/history/runs/{prediction_id}/export`
+Generates an on-demand clinical/research decision-support report in PDF or Excel (`.xlsx`) format directly in memory.
+- **Access**: Protected (Owner or Admin role required; unauthorized users receive `404 Not Found`).
+- **Query Parameters**:
+  - `format` (required): `pdf` or `xlsx` (case-insensitive).
+- **Success (200 OK)**:
+  - Returns raw binary document stream (`Vec<u8>`).
+  - `Content-Type`: `application/pdf` (for PDF) or `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (for Excel).
+  - `Content-Disposition`: `attachment; filename="cardivex_<source>_<drug-or-id>_<YYYYMMDD-HHMM>.<ext>"` (Exposed via CORS `Access-Control-Expose-Headers`).
+  - `Cache-Control`: `no-store`.
+- **Errors**:
+  - `401 Unauthorized`: Missing or invalid session cookie.
+  - `404 Not Found`: Run does not exist or user is not the owner (and not admin).
+  - `422 Unprocessable Entity`: Missing or invalid `format` query parameter.
+  - `429 Too Many Requests`: System is under peak load (export concurrency capped at 2 parallel tasks to protect server memory).
+
 ---
 
 ### Admin Endpoints
