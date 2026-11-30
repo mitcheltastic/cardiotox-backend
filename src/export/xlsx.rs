@@ -427,7 +427,7 @@ pub fn generate_xlsx(data: &ExportData) -> Result<Vec<u8>, AppError> {
         .write_string_with_format(
             note_row,
             0,
-            "Note: Dimensionless ratios relative to drug-free control cell (unchanged = 1.0, or -1.0 for vrest and max_dv).",
+            "Change is in magnitude relative to the drug-free control; unchanged ratio = 1.0, or -1.0 for vrest and max_dv.",
             &subtitle_fmt,
         )
         .map_err(|e| AppError::Other(e.into()))?;

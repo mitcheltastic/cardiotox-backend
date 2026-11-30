@@ -710,7 +710,7 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
         "F1",
         7.5,
         COLOR_MUTED_TEXT,
-        "* Inputs are dimensionless ratios relative to drug-free control cell (unchanged = 1.0, or -1.0 for vrest and max_dv).",
+        "Change is in magnitude relative to the drug-free control; unchanged ratio = 1.0, or -1.0 for vrest and max_dv.",
     );
     layout.move_down(16.0);
 
