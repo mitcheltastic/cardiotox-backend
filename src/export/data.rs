@@ -46,12 +46,19 @@ pub struct ShapEntry {
     pub value: f64,
 }
 
+/// Per-dose simulation flags stored in `sim_result.per_dose[i].flags`, in display order.
+/// Values are integer counts (0 = not observed).
+pub const PER_DOSE_FLAG_NAMES: [&str; 3] = ["EADs", "noDepols", "noRepols"];
+
 #[derive(Debug, Clone)]
 #[allow(non_snake_case)]
 pub struct PerDoseMetrics {
     pub dose_label: String, // "1x", "2x", "3x", "4x"
     pub conc_nM: Option<f64>,
+    /// Raw (physical-unit) metrics for this dose, in standard biomarker order.
     pub metrics: Vec<(String, f64)>,
+    /// Simulation flags present for this dose, e.g. [("EADs", 0), ("noDepols", 0), ("noRepols", 0)].
+    pub flags: Vec<(String, i64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +70,8 @@ pub struct ExportData {
     pub formatted_utc: String,
     pub source: String,
     pub input_method: InputMethodDescriptor,
+    /// Human-readable input method ("Digital Lab", "CiPA drug", "New drug", ...).
+    pub input_method_label: String,
     pub drug_name: Option<String>,
 
     // Classification & Conformal Set
@@ -153,6 +162,168 @@ pub struct RawSimJobDbRow {
 // ----------------------------------------------------------------------------
 // Pure Normalization Logic (Unit-Testable without DB)
 // ----------------------------------------------------------------------------
+
+/// Parses SHAP contributions as stored in `shap_logs.contributions` or
+/// `simulation_jobs.explanation[0].contributions`.
+///
+/// Accepted shapes:
+/// - Current (Gradio `explain`): `[{"biomarker": "qNet", "shap": 0.146, "value": 0.876}, ...]`
+///   where `shap` is the SHAP value and `value` is the raw input ratio (NOT a SHAP value).
+/// - Legacy: `[{"feature": "qNet", "value": 0.12}, ...]` (`value` is used only when no
+///   `shap`/`shap_value` key exists on the item).
+/// - Map: `{"qNet": 0.12, ...}`.
+///
+/// Items without a name or a finite number are skipped.
+pub fn parse_shap_contributions(contributions: &Value) -> Vec<ShapEntry> {
+    let mut out = Vec::new();
+    match contributions {
+        Value::Array(items) => {
+            for item in items {
+                let name = ["biomarker", "feature", "name"]
+                    .iter()
+                    .find_map(|k| item.get(*k).and_then(|x| x.as_str()));
+                let shap_val = match item.get("shap").or_else(|| item.get("shap_value")) {
+                    Some(v) => v.as_f64(),
+                    None => item.get("value").and_then(|x| x.as_f64()),
+                };
+                if let (Some(feature), Some(value)) = (name, shap_val)
+                    && value.is_finite()
+                {
+                    out.push(ShapEntry {
+                        feature: feature.to_string(),
+                        value,
+                    });
+                }
+            }
+        }
+        Value::Object(map) => {
+            for (feature, v) in map {
+                if let Some(value) = v.as_f64().filter(|x| x.is_finite()) {
+                    out.push(ShapEntry {
+                        feature: feature.clone(),
+                        value,
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Formats a dose multiplier as a label: 1.0 -> "1x", 1.5 -> "1.5x".
+pub fn format_dose_label(dose: f64) -> String {
+    format!("{}x", dose)
+}
+
+/// Numeric sort key for labels like "2x" / "10x"; non-numeric labels sort last.
+fn dose_sort_key(label: &str) -> f64 {
+    label
+        .trim()
+        .trim_end_matches(['x', 'X'])
+        .parse::<f64>()
+        .unwrap_or(f64::MAX)
+}
+
+/// Extracts numeric metrics from a `raw_metrics` object in standard biomarker order
+/// (qNet first), followed by any non-standard keys alphabetically.
+fn ordered_metrics(raw: Option<&Value>) -> Vec<(String, f64)> {
+    let Some(map) = raw.and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, f64)> = STANDARD_BIOMARKER_NAMES
+        .iter()
+        .filter_map(|name| {
+            map.get(*name)
+                .and_then(|v| v.as_f64())
+                .map(|v| (name.to_string(), v))
+        })
+        .collect();
+    let mut extra: Vec<(String, f64)> = map
+        .iter()
+        .filter(|(k, _)| !STANDARD_BIOMARKER_NAMES.contains(&k.as_str()))
+        .filter_map(|(k, v)| v.as_f64().map(|x| (k.clone(), x)))
+        .collect();
+    extra.sort_by(|a, b| a.0.cmp(&b.0));
+    out.extend(extra);
+    out
+}
+
+/// Parses `flags: {"EADs": 0, "noDepols": 0, "noRepols": 0}` (integer counts; booleans
+/// are read as 1/0). Only flags present in the data are returned, in display order.
+fn parse_flags(flags: Option<&Value>) -> Vec<(String, i64)> {
+    let Some(map) = flags.and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    PER_DOSE_FLAG_NAMES
+        .iter()
+        .filter_map(|name| {
+            let v = map.get(*name)?;
+            let n = v
+                .as_i64()
+                .or_else(|| v.as_f64().map(|f| f.round() as i64))
+                .or_else(|| v.as_bool().map(i64::from))?;
+            Some((name.to_string(), n))
+        })
+        .collect()
+}
+
+/// Parses `sim_result.per_dose`.
+///
+/// - Current shape (array): `[{"dose": 1.0, "conc_nM": 70, "elapsed_s": 73, "kept_beat": 997,
+///   "flags": {...}, "ratios": [11], "raw_metrics": {11 keys}}, ...]`. Array order is kept;
+///   the label comes from `dose` (or top-level `doses[i]`, else "Dose N").
+/// - Legacy shape (object): `{"1x": {"conc_nM": .., "raw_metrics": {..}}, ...}`, sorted
+///   numerically by label.
+///
+/// Only `raw_metrics` are reported as metrics; per-dose `ratios` are never presented as raw values.
+pub fn parse_per_dose(sim_result: &Value) -> Vec<PerDoseMetrics> {
+    let top_doses = sim_result.get("doses").and_then(|v| v.as_array());
+    match sim_result.get("per_dose") {
+        Some(Value::Array(entries)) => entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.is_object())
+            .map(|(i, e)| {
+                let dose_num = e.get("dose").and_then(|v| v.as_f64()).or_else(|| {
+                    top_doses
+                        .and_then(|d| d.get(i))
+                        .and_then(|v| v.as_f64())
+                });
+                let dose_label = e
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .or_else(|| dose_num.map(format_dose_label))
+                    .unwrap_or_else(|| format!("Dose {}", i + 1));
+                PerDoseMetrics {
+                    dose_label,
+                    conc_nM: e.get("conc_nM").and_then(|v| v.as_f64()),
+                    metrics: ordered_metrics(e.get("raw_metrics")),
+                    flags: parse_flags(e.get("flags")),
+                }
+            })
+            .collect(),
+        Some(Value::Object(map)) => {
+            let mut out: Vec<PerDoseMetrics> = map
+                .iter()
+                .map(|(label, e)| PerDoseMetrics {
+                    dose_label: label.clone(),
+                    conc_nM: e.get("conc_nM").and_then(|v| v.as_f64()),
+                    metrics: ordered_metrics(e.get("raw_metrics")),
+                    flags: parse_flags(e.get("flags")),
+                })
+                .collect();
+            out.sort_by(|a, b| {
+                dose_sort_key(&a.dose_label)
+                    .total_cmp(&dose_sort_key(&b.dose_label))
+                    .then_with(|| a.dose_label.cmp(&b.dose_label))
+            });
+            out
+        }
+        _ => Vec::new(),
+    }
+}
 
 pub fn normalize_export_data(
     pred: RawPredictionDbRow,
@@ -264,7 +435,11 @@ pub fn normalize_export_data(
                 .and_then(|m| m.get(&name))
                 .and_then(|v| v.as_f64());
 
-            let change_pct = (ratio.abs() - 1.0) * 100.0;
+            let mut change_pct = (ratio.abs() - 1.0) * 100.0;
+            // Values that round to 0.00% are shown as exactly 0 (avoids "-0.00%").
+            if change_pct.abs() < 0.005 {
+                change_pct = 0.0;
+            }
 
             biomarkers.push(BiomarkerRow {
                 name,
@@ -277,48 +452,39 @@ pub fn normalize_export_data(
     }
 
     // 3. Extract SHAP (shap_logs or fallback to simulation_jobs.explanation)
-    let mut has_shap = false;
-    let mut base_value = None;
-    let mut shap_contributions = Vec::new();
+    let (mut base_value, mut shap_contributions) = match &shap_opt {
+        Some(s) => (
+            s.base_value,
+            s.contributions
+                .as_ref()
+                .map(parse_shap_contributions)
+                .unwrap_or_default(),
+        ),
+        None => (None, Vec::new()),
+    };
 
-    if let Some(s) = shap_opt {
-        has_shap = true;
-        base_value = s.base_value;
-        if let Some(arr) = s.contributions.as_ref().and_then(|v| v.as_array()) {
-            for item in arr {
-                if let (Some(f), Some(v)) = (
-                    item.get("feature").and_then(|x| x.as_str()),
-                    item.get("value").and_then(|x| x.as_f64()),
-                ) {
-                    shap_contributions.push(ShapEntry {
-                        feature: f.to_string(),
-                        value: v,
-                    });
-                }
-            }
-        }
-    } else if let Some(first_obj) = job_opt
-        .as_ref()
-        .and_then(|j| j.explanation.as_ref())
-        .and_then(|expl| expl.as_array())
-        .and_then(|a| a.first())
+    // Fallback: simulation_jobs.explanation[0] when shap_logs yielded no contributions.
+    if shap_contributions.is_empty()
+        && let Some(first_obj) = job_opt
+            .as_ref()
+            .and_then(|j| j.explanation.as_ref())
+            .and_then(|expl| expl.as_array())
+            .and_then(|a| a.first())
     {
-        has_shap = true;
-        base_value = first_obj.get("base_value").and_then(|v| v.as_f64());
-        if let Some(arr) = first_obj.get("contributions").and_then(|v| v.as_array()) {
-            for item in arr {
-                if let (Some(f), Some(v)) = (
-                    item.get("feature").and_then(|x| x.as_str()),
-                    item.get("value").and_then(|x| x.as_f64()),
-                ) {
-                    shap_contributions.push(ShapEntry {
-                        feature: f.to_string(),
-                        value: v,
-                    });
-                }
-            }
+        let fallback = first_obj
+            .get("contributions")
+            .map(parse_shap_contributions)
+            .unwrap_or_default();
+        let fallback_base = first_obj.get("base_value").and_then(|v| v.as_f64());
+        if !fallback.is_empty() {
+            shap_contributions = fallback;
+            base_value = fallback_base.or(base_value);
+        } else if base_value.is_none() {
+            base_value = fallback_base;
         }
     }
+
+    let has_shap = !shap_contributions.is_empty() || base_value.is_some();
 
     // Sort SHAP contributions by absolute magnitude descending
     shap_contributions.sort_by(|a, b| {
@@ -360,29 +526,17 @@ pub fn normalize_export_data(
                 doses = doses_arr.iter().filter_map(|v| v.as_f64()).collect();
             }
 
-            if let Some(per_dose_map) = res.get("per_dose").and_then(|v| v.as_object()) {
-                // Collect dose keys (e.g. "1x", "2x", "3x", "4x")
-                for (dose_lbl, dose_val) in per_dose_map {
-                    let mut metrics = Vec::new();
-                    if let Some(raw_m) = dose_val.get("raw_metrics").and_then(|v| v.as_object()) {
-                        for (k, v) in raw_m {
-                            if let Some(num) = v.as_f64() {
-                                metrics.push((k.clone(), num));
-                            }
-                        }
-                    }
-                    metrics.sort_by(|a, b| a.0.cmp(&b.0));
-                    per_dose.push(PerDoseMetrics {
-                        dose_label: dose_lbl.clone(),
-                        conc_nM: dose_val.get("conc_nM").and_then(|v| v.as_f64()),
-                        metrics,
-                    });
-                }
-                // Sort per-dose keys in logical order ("1x", "2x", "3x", "4x")
-                per_dose.sort_by(|a, b| a.dose_label.cmp(&b.dose_label));
-            }
+            per_dose = parse_per_dose(res);
         }
     }
+
+    let input_method_label = input_method.mode_label.clone().unwrap_or_else(|| {
+        if is_pipeline {
+            "Full Pipeline".to_string()
+        } else {
+            "Digital Lab".to_string()
+        }
+    });
 
     ExportData {
         prediction_id: pred.id,
@@ -390,6 +544,7 @@ pub fn normalize_export_data(
         formatted_utc,
         source: pred.source,
         input_method,
+        input_method_label,
         drug_name,
         verdict,
         recommended_action,
@@ -785,5 +940,263 @@ mod tests {
         assert_eq!(export_data.shap_contributions.len(), 2);
         assert_eq!(export_data.shap_contributions[0].feature, "qNet");
         assert_eq!(export_data.shap_contributions[0].value, 0.25);
+    }
+
+    // ------------------------------------------------------------------------
+    // Real production shapes (trimmed/rounded from prod run-detail responses)
+    // ------------------------------------------------------------------------
+
+    fn digital_lab_pred(input: Value) -> RawPredictionDbRow {
+        RawPredictionDbRow {
+            id: Uuid::new_v4(),
+            user_id: Some(Uuid::new_v4()),
+            input,
+            predicted_tier: Some("Intermediate".to_string()),
+            probabilities: Some(json!([
+                {"confidence": 1.0, "label": "intermediate"},
+                {"confidence": 0.0, "label": "high"},
+                {"confidence": 0.0, "label": "low"}
+            ])),
+            latency_ms: Some(496),
+            prediction_set: Some(json!(["intermediate"])),
+            recommended_action: Some("Intermediate".to_string()),
+            is_ambiguous: Some(false),
+            out_of_distribution: Some(false),
+            alpha: Some(0.1538),
+            q_hat: Some(0.534),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            source: "digital_lab".to_string(),
+            job_id: None,
+            job_input_mode: None,
+            job_request: None,
+        }
+    }
+
+    #[test]
+    fn test_parse_shap_real_shape_uses_shap_not_value() {
+        // shap_logs.contributions as stored in prod: "value" is the raw ratio, "shap" is the SHAP value.
+        let contributions = json!([
+            {"biomarker": "qNet", "shap": 0.1464, "value": 0.8766},
+            {"biomarker": "dvdtmax", "shap": -0.0016, "value": 1.0001},
+            {"biomarker": "vrest", "shap": 0.1061, "value": -1.0}
+        ]);
+        let parsed = parse_shap_contributions(&contributions);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].feature, "qNet");
+        assert_eq!(parsed[0].value, 0.1464);
+        assert_eq!(parsed[1].feature, "dvdtmax");
+        assert_eq!(parsed[1].value, -0.0016);
+        assert_eq!(parsed[2].value, 0.1061); // not the raw ratio -1.0
+    }
+
+    #[test]
+    fn test_parse_shap_legacy_map_and_garbage() {
+        let legacy = json!([{"feature": "qNet", "value": 0.12}, {"feature": "APD90", "value": -0.05}]);
+        let parsed = parse_shap_contributions(&legacy);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[1].feature, "APD90");
+        assert_eq!(parsed[1].value, -0.05);
+
+        let map = json!({"qNet": 0.3, "APD90": -0.1});
+        assert_eq!(parse_shap_contributions(&map).len(), 2);
+
+        // An item with a non-numeric "shap" must NOT fall back to the raw "value".
+        let bad_shap = json!([{"biomarker": "qNet", "shap": null, "value": 0.87}]);
+        assert!(parse_shap_contributions(&bad_shap).is_empty());
+
+        assert!(parse_shap_contributions(&json!([])).is_empty());
+        assert!(parse_shap_contributions(&json!("garbage")).is_empty());
+        assert!(parse_shap_contributions(&json!([{"biomarker": "qNet"}, 42, null])).is_empty());
+    }
+
+    #[test]
+    fn test_normalizer_real_digital_lab_shap_and_label() {
+        let pred = digital_lab_pred(json!([
+            0.8766, 1.0001, 1.0015, -0.999996, 1.1397, 1.1578, -0.8415, 1.0283, 1.01, 1.0374, 1.0117
+        ]));
+        let shap = RawShapDbRow {
+            id: Uuid::new_v4(),
+            prediction_id: Some(pred.id),
+            input: pred.input.clone(),
+            predicted_class: Some("Intermediate".to_string()),
+            base_value: Some(0.3334),
+            contributions: Some(json!([
+                {"biomarker": "dvdtmax", "shap": 0.0035, "value": 1.0001},
+                {"biomarker": "qNet", "shap": 0.1464, "value": 0.8766},
+                {"biomarker": "APD90", "shap": 0.0979, "value": 1.1578}
+            ])),
+            latency_ms: Some(296),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        };
+
+        let data = normalize_export_data(pred, Some(shap), None);
+        assert!(data.has_shap);
+        assert_eq!(data.shap_contributions.len(), 3);
+        // Sorted by |shap| descending
+        assert_eq!(data.shap_contributions[0].feature, "qNet");
+        assert_eq!(data.shap_contributions[1].feature, "APD90");
+        assert_eq!(data.input_method_label, "Digital Lab");
+        assert!(!data.is_pipeline);
+        assert_eq!(data.prediction_set, vec!["Intermediate"]);
+        assert_eq!(data.votes[1].tree_votes, 400);
+
+        // vrest -0.999996 -> exactly +0.0 (never "-0.00%")
+        let vrest = &data.biomarkers[3];
+        assert_eq!(vrest.name, "vrest");
+        assert_eq!(vrest.change_pct, 0.0);
+        assert!(!vrest.change_pct.is_sign_negative());
+    }
+
+    #[test]
+    fn test_shap_falls_back_to_job_explanation_when_shap_logs_empty() {
+        let mut pred = digital_lab_pred(json!(vec![1.0; 11]));
+        pred.source = "pipeline".to_string();
+        let job_id = Uuid::new_v4();
+        pred.job_id = Some(job_id);
+
+        let empty_shap = RawShapDbRow {
+            id: Uuid::new_v4(),
+            prediction_id: Some(pred.id),
+            input: pred.input.clone(),
+            predicted_class: None,
+            base_value: None,
+            contributions: Some(json!([])),
+            latency_ms: None,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let job = RawSimJobDbRow {
+            id: job_id,
+            status: "done".to_string(),
+            input_mode: Some("cipa_drug".to_string()),
+            sim_params: None,
+            ratios: None,
+            sim_result: None,
+            explanation: Some(json!([{
+                "predicted_class": "High",
+                "base_value": 0.3333,
+                "contributions": [{"biomarker": "qNet", "shap": 0.1674, "value": 0.6602}]
+            }])),
+            sim_latency_ms: None,
+            traces_evicted_at: None,
+        };
+
+        let data = normalize_export_data(pred, Some(empty_shap), Some(job));
+        assert!(data.has_shap);
+        assert_eq!(data.base_value, Some(0.3333));
+        assert_eq!(data.shap_contributions.len(), 1);
+        assert_eq!(data.shap_contributions[0].value, 0.1674);
+    }
+
+    fn real_raw_metrics(qnet: f64) -> Value {
+        // Keys arrive alphabetically from jsonb, as in prod.
+        json!({
+            "APD50": 300, "APD90": 379, "CaTD50": 322, "CaTD90": 743,
+            "camax": 0.000252, "carest": 0.0000757, "dvdtmax": 72.898,
+            "max_dv": -0.278, "qNet": qnet, "vmax": 41.815, "vrest": -88.012
+        })
+    }
+
+    #[test]
+    fn test_parse_per_dose_real_array() {
+        let sim_result = json!({
+            "doses": [1.0, 2.0],
+            "dose_mode": "mean_of_doses",
+            "per_dose": [
+                {
+                    "dose": 1.0, "conc_nM": 70, "elapsed_s": 73, "kept_beat": 997,
+                    "flags": {"EADs": 0, "noDepols": 0, "noRepols": 0},
+                    "ratios": [0.752, 1.0, 1.003, -1.0, 1.261, 1.307, -0.738, 1.053, 1.015, 1.07, 1.023],
+                    "raw_metrics": real_raw_metrics(52.423)
+                },
+                {
+                    "dose": 2.0, "conc_nM": 140, "elapsed_s": 72.8, "kept_beat": 899,
+                    "flags": {"EADs": 2, "noDepols": 0, "noRepols": 1},
+                    "ratios": [0.674, 1.0, 1.004, -1.0, 1.357, 1.431, -0.671, 1.062, 1.017, 1.1, 1.039],
+                    "raw_metrics": real_raw_metrics(46.97)
+                }
+            ]
+        });
+
+        let pd = parse_per_dose(&sim_result);
+        assert_eq!(pd.len(), 2);
+        assert_eq!(pd[0].dose_label, "1x");
+        assert_eq!(pd[1].dose_label, "2x");
+        assert_eq!(pd[0].conc_nM, Some(70.0));
+        assert_eq!(pd[1].conc_nM, Some(140.0));
+
+        // Standard biomarker order (qNet first), not jsonb's alphabetical order.
+        let names: Vec<&str> = pd[0].metrics.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, STANDARD_BIOMARKER_NAMES.to_vec());
+        assert_eq!(pd[0].metrics[0], ("qNet".to_string(), 52.423));
+
+        assert_eq!(
+            pd[0].flags,
+            vec![
+                ("EADs".to_string(), 0),
+                ("noDepols".to_string(), 0),
+                ("noRepols".to_string(), 0)
+            ]
+        );
+        assert_eq!(pd[1].flags[0], ("EADs".to_string(), 2));
+        assert_eq!(pd[1].flags[2], ("noRepols".to_string(), 1));
+    }
+
+    #[test]
+    fn test_parse_per_dose_label_fallbacks_and_missing_raw_metrics() {
+        assert_eq!(format_dose_label(1.0), "1x");
+        assert_eq!(format_dose_label(1.5), "1.5x");
+
+        let sim_result = json!({
+            "doses": [3.0, 4.0],
+            "per_dose": [
+                {"conc_nM": 210, "ratios": [1.0, 1.0], "flags": {"EADs": true}},
+                {"conc_nM": 280},
+                "not-an-object"
+            ]
+        });
+        let pd = parse_per_dose(&sim_result);
+        assert_eq!(pd.len(), 2);
+        assert_eq!(pd[0].dose_label, "3x"); // from top-level doses[0]
+        assert_eq!(pd[1].dose_label, "4x");
+        // Ratios are never presented as raw metrics.
+        assert!(pd[0].metrics.is_empty());
+        assert_eq!(pd[0].flags, vec![("EADs".to_string(), 1)]);
+        assert!(pd[1].flags.is_empty());
+
+        let no_doses = json!({"per_dose": [{"conc_nM": 1}]});
+        assert_eq!(parse_per_dose(&no_doses)[0].dose_label, "Dose 1");
+        assert!(parse_per_dose(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn test_parse_per_dose_legacy_object_numeric_order() {
+        let sim_result = json!({
+            "per_dose": {
+                "10x": {"conc_nM": 100.0, "raw_metrics": {"qNet": 0.3}},
+                "2x": {"conc_nM": 20.0, "raw_metrics": {"qNet": 0.5}},
+                "1x": {"conc_nM": 10.0, "raw_metrics": {"qNet": 0.6}}
+            }
+        });
+        let pd = parse_per_dose(&sim_result);
+        let labels: Vec<&str> = pd.iter().map(|p| p.dose_label.as_str()).collect();
+        assert_eq!(labels, vec!["1x", "2x", "10x"]);
+        assert_eq!(pd[1].conc_nM, Some(20.0));
+        assert!(pd[0].flags.is_empty());
+    }
+
+    #[test]
+    fn test_input_method_label_pipeline_modes() {
+        let mut pred = digital_lab_pred(json!(vec![1.0; 11]));
+        pred.source = "pipeline".to_string();
+        pred.job_input_mode = Some("cipa_drug".to_string());
+        pred.job_request = Some(json!({"drug": "azimilide"}));
+        let data = normalize_export_data(pred, None, None);
+        assert_eq!(data.input_method_label, "CiPA drug");
+        assert_eq!(data.drug_name.as_deref(), Some("azimilide"));
+
+        let mut pred2 = digital_lab_pred(json!(vec![1.0; 11]));
+        pred2.source = "pipeline".to_string();
+        let data2 = normalize_export_data(pred2, None, None);
+        assert_eq!(data2.input_method_label, "Full Pipeline");
     }
 }

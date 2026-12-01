@@ -2,7 +2,10 @@ use rust_xlsxwriter::{Format, FormatBorder, Workbook, Worksheet};
 
 use crate::{
     error::AppError,
-    export::{data::ExportData, sanitizer::neutralize_formula},
+    export::{
+        data::{ExportData, PER_DOSE_FLAG_NAMES},
+        sanitizer::neutralize_formula,
+    },
 };
 
 fn write_kv_str(
@@ -131,7 +134,7 @@ pub fn generate_xlsx(data: &ExportData) -> Result<Vec<u8>, AppError> {
         summary_sheet,
         &mut row,
         "Input Method",
-        &data.input_method.method,
+        &data.input_method_label,
         &key_fmt,
         None,
     )?;
@@ -376,13 +379,19 @@ pub fn generate_xlsx(data: &ExportData) -> Result<Vec<u8>, AppError> {
         .set_column_width(4, 20)
         .map_err(|e| AppError::Other(e.into()))?;
 
-    let bio_headers = [
-        "Biomarker Name",
-        "Ratio to Control",
-        "Delta vs Control (%)",
-        "Control Metric (Raw)",
-        "Test Metric (Raw)",
-    ];
+    // Raw control/test values only exist for Full Pipeline runs (from the simulator).
+    let show_raw_cols = data.is_pipeline;
+    let bio_headers: &[&str] = if show_raw_cols {
+        &[
+            "Biomarker Name",
+            "Ratio to Control",
+            "Delta vs Control (%)",
+            "Control Metric (Raw)",
+            "Test Metric (Raw)",
+        ]
+    } else {
+        &["Biomarker Name", "Ratio to Control", "Delta vs Control (%)"]
+    };
     for (c, h) in bio_headers.iter().enumerate() {
         bio_sheet
             .write_string_with_format(0, c as u16, *h, &header_fmt)
@@ -400,6 +409,10 @@ pub fn generate_xlsx(data: &ExportData) -> Result<Vec<u8>, AppError> {
         bio_sheet
             .write_number_with_format(r, 2, b.change_pct / 100.0, &pct_2dp_fmt)
             .map_err(|e| AppError::Other(e.into()))?;
+
+        if !show_raw_cols {
+            continue;
+        }
 
         if let Some(ctrl) = b.control_val {
             bio_sheet
@@ -505,10 +518,14 @@ pub fn generate_xlsx(data: &ExportData) -> Result<Vec<u8>, AppError> {
         .set_column_width(2, 24)
         .map_err(|e| AppError::Other(e.into()))?;
 
+    let tier_word = match data.verdict.as_str() {
+        "Low" | "Intermediate" | "High" => data.verdict.as_str(),
+        _ => "predicted tier",
+    };
     let shap_headers = [
         "Biomarker Feature",
         "SHAP Contribution Value",
-        "Direction / Impact",
+        "Direction (vs predicted tier)",
     ];
     for (c, h) in shap_headers.iter().enumerate() {
         shap_sheet
@@ -526,15 +543,16 @@ pub fn generate_xlsx(data: &ExportData) -> Result<Vec<u8>, AppError> {
                 .write_number_with_format(r, 1, s.value, &num_4dp_fmt)
                 .map_err(|e| AppError::Other(e.into()))?;
 
+            // SHAP explains the predicted class, not "risk" in general.
             let dir = if s.value > 0.0 {
-                "Increases Risk (+)"
+                format!("Toward {} (+)", tier_word)
             } else if s.value < 0.0 {
-                "Decreases Risk (-)"
+                format!("Away from {} (-)", tier_word)
             } else {
-                "Neutral (0.0)"
+                "Neutral (0.0)".to_string()
             };
             shap_sheet
-                .write_string(r, 2, dir)
+                .write_string(r, 2, &dir)
                 .map_err(|e| AppError::Other(e.into()))?;
         }
 
@@ -586,13 +604,25 @@ pub fn generate_xlsx(data: &ExportData) -> Result<Vec<u8>, AppError> {
             .set_column_width(3, 20)
             .map_err(|e| AppError::Other(e.into()))?;
 
+        // Columns E..G hold the per-dose simulation flags (integer counts), repeated on
+        // every metric row of that dose so the sheet stays in tidy long format.
+        for c in 4..(4 + PER_DOSE_FLAG_NAMES.len() as u16) {
+            sim_sheet
+                .set_column_width(c, 12)
+                .map_err(|e| AppError::Other(e.into()))?;
+        }
+
         let sim_headers = [
             "Dose Multiplier",
             "Concentration (nM)",
             "Metric Name",
-            "Metric Value",
+            "Metric Value (Raw)",
         ];
-        for (c, h) in sim_headers.iter().enumerate() {
+        for (c, h) in sim_headers
+            .iter()
+            .chain(PER_DOSE_FLAG_NAMES.iter())
+            .enumerate()
+        {
             sim_sheet
                 .write_string_with_format(0, c as u16, *h, &header_fmt)
                 .map_err(|e| AppError::Other(e.into()))?;
@@ -617,8 +647,19 @@ pub fn generate_xlsx(data: &ExportData) -> Result<Vec<u8>, AppError> {
                     .write_string(sim_row, 2, neutralize_formula(&m.0))
                     .map_err(|e| AppError::Other(e.into()))?;
                 sim_sheet
-                    .write_number_with_format(sim_row, 3, m.1, &num_4dp_fmt)
+                    .write_number(sim_row, 3, m.1)
                     .map_err(|e| AppError::Other(e.into()))?;
+                for (fi, flag_name) in PER_DOSE_FLAG_NAMES.iter().enumerate() {
+                    let col = 4 + fi as u16;
+                    match pd.flags.iter().find(|(n, _)| n == flag_name) {
+                        Some((_, count)) => sim_sheet
+                            .write_number_with_format(sim_row, col, *count as f64, &int_fmt)
+                            .map_err(|e| AppError::Other(e.into()))?,
+                        None => sim_sheet
+                            .write_string(sim_row, col, "Not recorded")
+                            .map_err(|e| AppError::Other(e.into()))?,
+                    };
+                }
                 sim_row += 1;
             }
         }

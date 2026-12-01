@@ -225,29 +225,35 @@ mod tests {
     use std::fs;
     use time::OffsetDateTime;
 
+    /// Fixed record ID used to check that the UUID renders with ASCII hyphens.
+    pub const SAMPLE_DIGITAL_LAB_ID: &str = "54caaca5-f455-403b-82f0-56da4f68986f";
+
+    /// Digital Lab run modelled on prod run 54caaca5 (values rounded; real stored shapes:
+    /// SHAP items are `{biomarker, shap, value}`, probabilities 1.0 / 0 / 0).
     pub fn sample_digital_lab_full() -> ExportData {
         let now = OffsetDateTime::now_utc();
-        let id = Uuid::new_v4();
+        let id = Uuid::parse_str(SAMPLE_DIGITAL_LAB_ID).unwrap();
+        let input = json!([
+            0.8766, 1.0001, 1.0015, -0.999996, 1.1397, 1.1578, -0.8415, 1.0283, 1.01, 1.0374,
+            1.0117
+        ]);
         let pred = RawPredictionDbRow {
             id,
             user_id: Some(Uuid::new_v4()),
-            input: json!([
-                0.6263, 0.9997, 1.0036, -0.9999, 1.4222, 1.5215, -0.6313, 1.0638, 1.02, 1.1212,
-                1.0568
-            ]),
-            predicted_tier: Some("Low".to_string()),
+            input: input.clone(),
+            predicted_tier: Some("Intermediate".to_string()),
             probabilities: Some(json!([
-                {"label": "low", "confidence": 0.85},
-                {"label": "intermediate", "confidence": 0.10},
-                {"label": "high", "confidence": 0.05}
+                {"confidence": 1.0, "label": "intermediate"},
+                {"confidence": 0.0, "label": "high"},
+                {"confidence": 0.0, "label": "low"}
             ])),
-            latency_ms: Some(215),
-            prediction_set: Some(json!(["Low"])),
-            recommended_action: Some("Low".to_string()),
+            latency_ms: Some(496),
+            prediction_set: Some(json!(["intermediate"])),
+            recommended_action: Some("Intermediate".to_string()),
             is_ambiguous: Some(false),
             out_of_distribution: Some(false),
-            alpha: Some(0.10),
-            q_hat: Some(0.812),
+            alpha: Some(0.1538),
+            q_hat: Some(0.534),
             created_at: now,
             source: "digital_lab".to_string(),
             job_id: None,
@@ -258,23 +264,23 @@ mod tests {
         let shap = RawShapDbRow {
             id: Uuid::new_v4(),
             prediction_id: Some(id),
-            input: pred.input.clone(),
-            predicted_class: Some("Low".to_string()),
-            base_value: Some(0.421),
+            input,
+            predicted_class: Some("Intermediate".to_string()),
+            base_value: Some(0.3334),
             contributions: Some(json!([
-                {"feature": "qNet", "value": 0.214},
-                {"feature": "APD90", "value": -0.152},
-                {"feature": "dvdtmax", "value": -0.082},
-                {"feature": "vmax", "value": 0.051},
-                {"feature": "CaTD90", "value": 0.038},
-                {"feature": "camax", "value": -0.027},
-                {"feature": "APD50", "value": 0.019},
-                {"feature": "carest", "value": -0.012},
-                {"feature": "vrest", "value": 0.008},
-                {"feature": "CaTD50", "value": -0.005},
-                {"feature": "max_dv", "value": 0.003}
+                {"biomarker": "qNet", "shap": 0.1464, "value": 0.8766},
+                {"biomarker": "dvdtmax", "shap": 0.0035, "value": 1.0001},
+                {"biomarker": "vmax", "shap": 0.0687, "value": 1.0015},
+                {"biomarker": "vrest", "shap": 0.1061, "value": -0.999996},
+                {"biomarker": "APD50", "shap": 0.0756, "value": 1.1397},
+                {"biomarker": "APD90", "shap": 0.0979, "value": 1.1578},
+                {"biomarker": "max_dv", "shap": 0.0827, "value": -0.8415},
+                {"biomarker": "camax", "shap": 0.0335, "value": 1.0283},
+                {"biomarker": "carest", "shap": 0.0119, "value": 1.01},
+                {"biomarker": "CaTD50", "shap": 0.0231, "value": 1.0374},
+                {"biomarker": "CaTD90", "shap": 0.0172, "value": 1.0117}
             ])),
-            latency_ms: Some(180),
+            latency_ms: Some(296),
             created_at: now,
         };
 
@@ -346,7 +352,120 @@ mod tests {
         normalize_export_data(pred, None, None)
     }
 
+    /// Full Pipeline run modelled on prod run ea774123 (azimilide, values rounded).
+    /// Real stored shapes: `per_dose` is an ARRAY of
+    /// `{dose, conc_nM, elapsed_s, kept_beat, flags{EADs,noDepols,noRepols}, ratios, raw_metrics}`,
+    /// SHAP lives in shap_logs as `{biomarker, shap, value}`. No traces.
+    /// The 2x dose carries EADs=2 to exercise the flag display.
     pub fn sample_pipeline_full() -> ExportData {
+        let now = OffsetDateTime::now_utc();
+        let job_id = Uuid::new_v4();
+        let pred_id = Uuid::new_v4();
+        let input = json!([
+            0.6602, 1.0001, 1.0043, -0.99998, 1.3803, 1.4621, -0.6615, 1.0612, 1.0168, 1.108,
+            1.0458
+        ]);
+
+        let pred = RawPredictionDbRow {
+            id: pred_id,
+            user_id: Some(Uuid::new_v4()),
+            input: input.clone(),
+            predicted_tier: Some("High".to_string()),
+            probabilities: Some(json!([
+                {"confidence": 1.0, "label": "high"},
+                {"confidence": 0.0, "label": "intermediate"},
+                {"confidence": 0.0, "label": "low"}
+            ])),
+            latency_ms: Some(454),
+            prediction_set: Some(json!(["high"])),
+            recommended_action: Some("High".to_string()),
+            is_ambiguous: Some(false),
+            out_of_distribution: Some(false),
+            alpha: Some(0.1538),
+            q_hat: Some(0.534),
+            created_at: now,
+            source: "pipeline".to_string(),
+            job_id: Some(job_id),
+            job_input_mode: Some("cipa_drug".to_string()),
+            job_request: Some(json!({"drug": "azimilide"})),
+        };
+
+        let shap = RawShapDbRow {
+            id: Uuid::new_v4(),
+            prediction_id: Some(pred_id),
+            input: input.clone(),
+            predicted_class: Some("High".to_string()),
+            base_value: Some(0.3333),
+            contributions: Some(json!([
+                {"biomarker": "qNet", "shap": 0.1674, "value": 0.6602},
+                {"biomarker": "dvdtmax", "shap": -0.0016, "value": 1.0001},
+                {"biomarker": "APD50", "shap": 0.1597, "value": 1.3803},
+                {"biomarker": "APD90", "shap": 0.1497, "value": 1.4621},
+                {"biomarker": "max_dv", "shap": 0.0961, "value": -0.6615}
+            ])),
+            latency_ms: Some(273),
+            created_at: now,
+        };
+
+        let sim_job = RawSimJobDbRow {
+            id: job_id,
+            status: "done".to_string(),
+            input_mode: Some("cipa_drug".to_string()),
+            sim_params: Some(json!({
+                "cmax_nM": 70.0,
+                "doses": [1.0, 2.0],
+                "drug": "azimilide"
+            })),
+            ratios: Some(input),
+            sim_result: Some(json!({
+                "dose_mode": "mean_of_doses",
+                "doses": [1.0, 2.0],
+                "elapsed_s": 145.8,
+                "engine_version": "ORd-CiPA dynamic hERG (Li et al. 2017) / myokit 1.35.4 / build 2026-11-28 sample-long-version-string",
+                "control_metrics": {
+                    "APD50": 238, "APD90": 290, "CaTD50": 301, "CaTD90": 726,
+                    "camax": 0.000239, "carest": 0.0000745, "dvdtmax": 72.898,
+                    "max_dv": -0.3775, "qNet": 69.673, "vmax": 41.673, "vrest": -88.014
+                },
+                "raw_metrics": {
+                    "APD50": 328.5, "APD90": 424.0, "CaTD50": 333.5, "CaTD90": 759.25,
+                    "camax": 0.000254, "carest": 0.0000758, "dvdtmax": 72.907,
+                    "max_dv": -0.2497, "qNet": 45.997, "vmax": 41.852, "vrest": -88.013
+                },
+                "per_dose": [
+                    {
+                        "dose": 1.0, "conc_nM": 70, "elapsed_s": 73, "kept_beat": 997,
+                        "flags": {"EADs": 0, "noDepols": 0, "noRepols": 0},
+                        "ratios": [0.7524, 1.0, 1.0034, -0.99997, 1.2605, 1.3069, -0.7377, 1.053, 1.0152, 1.0698, 1.0234],
+                        "raw_metrics": {
+                            "APD50": 300, "APD90": 379, "CaTD50": 322, "CaTD90": 743,
+                            "camax": 0.000252, "carest": 0.0000757, "dvdtmax": 72.898,
+                            "max_dv": -0.2785, "qNet": 52.423, "vmax": 41.815, "vrest": -88.012
+                        }
+                    },
+                    {
+                        "dose": 2.0, "conc_nM": 140, "elapsed_s": 72.8, "kept_beat": 899,
+                        "flags": {"EADs": 2, "noDepols": 0, "noRepols": 0},
+                        "ratios": [0.6742, 1.0001, 1.0043, -0.99998, 1.3571, 1.431, -0.6707, 1.0623, 1.0173, 1.0997, 1.0386],
+                        "raw_metrics": {
+                            "APD50": 323, "APD90": 415, "CaTD50": 331, "CaTD90": 754,
+                            "camax": 0.000254, "carest": 0.0000758, "dvdtmax": 72.905,
+                            "max_dv": -0.2531, "qNet": 46.97, "vmax": 41.85, "vrest": -88.013
+                        }
+                    }
+                ]
+            })),
+            explanation: None,
+            sim_latency_ms: Some(142321),
+            traces_evicted_at: None,
+        };
+
+        normalize_export_data(pred, Some(shap), Some(sim_job))
+    }
+
+    /// Legacy shapes kept for backward compatibility: `per_dose` as an object keyed by
+    /// "1x".."4x" and SHAP as `{feature, value}` in `simulation_jobs.explanation`.
+    pub fn sample_pipeline_legacy_object() -> ExportData {
         let now = OffsetDateTime::now_utc();
         let job_id = Uuid::new_v4();
         let pred_id = Uuid::new_v4();
@@ -496,6 +615,61 @@ mod tests {
     }
 
     #[test]
+    fn test_pdf_text_not_double_escaped_and_uuid_hyphens() {
+        let pdf_bytes = generate_pdf(&sample_digital_lab_full()).unwrap();
+        let pdf_str = String::from_utf8_lossy(&pdf_bytes);
+        // pdf-writer writes balanced parentheses unescaped; we must never add our own backslashes.
+        assert!(pdf_str.contains("(400 trees)"), "tree vote heading missing");
+        assert!(pdf_str.contains("TIMESTAMP (UTC):"));
+        assert!(!pdf_str.contains("\\("), "found escaped '(' in PDF content");
+        assert!(!pdf_str.contains("\\)"), "found escaped ')' in PDF content");
+        // Record ID is written with plain ASCII hyphens.
+        assert!(pdf_str.contains(SAMPLE_DIGITAL_LAB_ID));
+        // Readable input method label, raw columns hidden for Digital Lab.
+        assert!(pdf_str.contains("Digital Lab"));
+        assert!(!pdf_str.contains("digital_lab"));
+        assert!(!pdf_str.contains("Control (Raw)"));
+        // vrest renders as 0.00%, never -0.00%
+        assert!(!pdf_str.contains("-0.00%"));
+        // SHAP rows are present and worded relative to the predicted tier.
+        assert!(pdf_str.contains("+0.1464"));
+        assert!(pdf_str.contains("toward Intermediate"));
+        assert!(!pdf_str.contains("Risk)"));
+    }
+
+    #[test]
+    fn test_pipeline_pdf_and_xlsx_include_per_dose_and_shap() {
+        let data = sample_pipeline_full();
+        assert_eq!(data.per_dose.len(), 2);
+        assert_eq!(data.shap_contributions.len(), 5);
+        assert_eq!(data.input_method_label, "CiPA drug");
+
+        let pdf_str = String::from_utf8_lossy(&generate_pdf(&data).unwrap()).to_string();
+        assert!(pdf_str.contains("Dose 1x (70.0 nM)"));
+        assert!(pdf_str.contains("Dose 2x (140.0 nM)"));
+        assert!(pdf_str.contains("qNet=52.423"));
+        assert!(pdf_str.contains("Flags: none"));
+        assert!(pdf_str.contains("Flags: EADs=2"));
+        assert!(pdf_str.contains("Control (Raw)"));
+        assert!(pdf_str.contains("away from High")); // dvdtmax has negative SHAP
+        assert!(!pdf_str.contains("\\("));
+
+        let xlsx = generate_xlsx(&data).unwrap();
+        assert!(xlsx.starts_with(b"PK\x03\x04"));
+    }
+
+    #[test]
+    fn test_legacy_pipeline_shapes_still_render() {
+        let data = sample_pipeline_legacy_object();
+        assert_eq!(data.per_dose.len(), 4);
+        assert_eq!(data.per_dose[0].dose_label, "1x");
+        assert!(data.has_shap);
+        assert!(!data.shap_contributions.is_empty());
+        assert!(generate_pdf(&data).unwrap().starts_with(b"%PDF-"));
+        assert!(generate_xlsx(&data).unwrap().starts_with(b"PK\x03\x04"));
+    }
+
+    #[test]
     #[ignore]
     fn write_export_samples() {
         let out_dir = "target/export_samples";
@@ -506,6 +680,7 @@ mod tests {
             ("digital_lab_no_shap", sample_digital_lab_no_shap()),
             ("pre_0009_nulls", sample_pre_0009_nulls()),
             ("pipeline_full", sample_pipeline_full()),
+            ("pipeline_legacy_object", sample_pipeline_legacy_object()),
         ];
 
         for (name, data) in &samples {

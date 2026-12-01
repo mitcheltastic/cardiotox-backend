@@ -1,0 +1,127 @@
+{
+    "prediction": {
+        "id": "54caaca5-f455-403b-82f0-56da4f68986f",
+        "input": [
+            0.876561,
+            1.00005,
+            1.001491,
+            -0.999996,
+            1.139706,
+            1.157759,
+            -0.841512,
+            1.028294,
+            1.01,
+            1.037375,
+            1.011708
+        ],
+        "predicted_tier": "Intermediate",
+        "probabilities": [
+            {
+                "confidence": 1.0,
+                "label": "intermediate"
+            },
+            {
+                "confidence": 0.0,
+                "label": "high"
+            },
+            {
+                "confidence": 0.0,
+                "label": "low"
+            }
+        ],
+        "latency_ms": 496,
+        "prediction_set": [
+            "intermediate"
+        ],
+        "recommended_action": "Intermediate",
+        "is_ambiguous": false,
+        "out_of_distribution": false,
+        "alpha": 0.15384615384615383,
+        "q_hat": 0.533987,
+        "created_at": "+002026-12-01T02:29:11.893341000Z",
+        "source": "digital_lab",
+        "job_id": null,
+        "input_method": {
+            "method": "digital_lab"
+        }
+    },
+    "explanation": {
+        "id": "0ec5c843-579d-424a-8697-cd0b526d7554",
+        "prediction_id": "54caaca5-f455-403b-82f0-56da4f68986f",
+        "input": [
+            0.876561,
+            1.00005,
+            1.001491,
+            -0.999996,
+            1.139706,
+            1.157759,
+            -0.841512,
+            1.028294,
+            1.01,
+            1.037375,
+            1.011708
+        ],
+        "predicted_class": "Intermediate",
+        "base_value": 0.33335093749999983,
+        "contributions": [
+            {
+                "biomarker": "qNet",
+                "shap": 0.1463561696197637,
+                "value": 0.876561
+            },
+            {
+                "biomarker": "dvdtmax",
+                "shap": 0.0035444919729530244,
+                "value": 1.00005
+            },
+            {
+                "biomarker": "vmax",
+                "shap": 0.06872921374291614,
+                "value": 1.001491
+            },
+            {
+                "biomarker": "vrest",
+                "shap": 0.10605567359428072,
+                "value": -0.999996
+            },
+            {
+                "biomarker": "APD50",
+                "shap": 0.07564575459572066,
+                "value": 1.139706
+            },
+            {
+                "biomarker": "APD90",
+                "shap": 0.09789074168084597,
+                "value": 1.157759
+            },
+            {
+                "biomarker": "max_dv",
+                "shap": 0.08266762847483453,
+                "value": -0.841512
+            },
+            {
+                "biomarker": "camax",
+                "shap": 0.03346974157565961,
+                "value": 1.028294
+            },
+            {
+                "biomarker": "carest",
+                "shap": 0.011941043848254482,
+                "value": 1.01
+            },
+            {
+                "biomarker": "CaTD50",
+                "shap": 0.02310842246656183,
+                "value": 1.037375
+            },
+            {
+                "biomarker": "CaTD90",
+                "shap": 0.017240180928209198,
+                "value": 1.011708
+            }
+        ],
+        "latency_ms": 296,
+        "created_at": "+002026-12-01T02:29:12.442012000Z"
+    },
+    "pipeline": null
+}

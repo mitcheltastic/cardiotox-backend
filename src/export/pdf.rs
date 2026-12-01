@@ -76,7 +76,16 @@ pub fn truncate_text(text: &str, max_width: f32, font_size: f32) -> String {
     format!("{}{}", acc.trim_end(), ellipsis)
 }
 
-#[allow(dead_code)]
+/// Formats a raw metric compactly: 3 decimals normally, scientific notation for tiny
+/// magnitudes such as calcium concentrations (e.g. 2.517e-4) that would otherwise print as 0.000.
+pub fn format_metric(v: f64) -> String {
+    if v != 0.0 && v.abs() < 0.01 {
+        format!("{:.3e}", v)
+    } else {
+        format!("{:.3}", v)
+    }
+}
+
 pub fn wrap_text(text: &str, max_width: f32, font_size: f32) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
@@ -104,20 +113,25 @@ pub fn wrap_text(text: &str, max_width: f32, font_size: f32) -> Vec<String> {
     lines
 }
 
-pub fn escape_pdf_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    for ch in s.chars() {
-        match ch {
-            '(' => out.push_str("\\("),
-            ')' => out.push_str("\\)"),
-            '\\' => out.push_str("\\\\"),
-            '\r' => {}
-            '\n' => out.push(' '),
-            c if (c as u32) <= 0xFF => out.push(c),
-            _ => out.push('?'),
-        }
-    }
-    out
+/// Encodes text as single-byte WinAnsi/Latin-1 bytes for the base-14 fonts.
+///
+/// No PDF escaping is done here: pdf-writer's `Str` already escapes `(`, `)` and `\`
+/// when it serializes the string literal. Escaping here as well produced visible
+/// backslashes such as `\(UTC\)`.
+///
+/// - one byte per character in 0x20..=0x7E and 0xA0..=0xFF
+/// - `\n` becomes a space, `\r` is dropped
+/// - C1 controls (0x80..=0x9F, which WinAnsi maps to other glyphs) and anything
+///   outside Latin-1 become `?`
+pub fn encode_winansi(s: &str) -> Vec<u8> {
+    s.chars()
+        .filter(|&c| c != '\r')
+        .map(|c| match c {
+            '\n' => b' ',
+            c if (c as u32) < 0x80 || (0xA0..=0xFF).contains(&(c as u32)) => c as u8,
+            _ => b'?',
+        })
+        .collect()
 }
 
 // ----------------------------------------------------------------------------
@@ -196,15 +210,14 @@ impl PdfLayout {
         color: (f32, f32, f32),
         text: &str,
     ) {
-        let clean = sanitize_latin1(text);
-        let escaped = escape_pdf_string(&clean);
+        let bytes = encode_winansi(&sanitize_latin1(text));
         let c = self.current_content();
         c.save_state();
         c.set_fill_rgb(color.0, color.1, color.2);
         c.begin_text();
         c.set_font(Name(font.as_bytes()), size);
         c.next_line(x, y);
-        c.show(Str(escaped.as_bytes()));
+        c.show(Str(&bytes));
         c.end_text();
         c.restore_state();
     }
@@ -316,10 +329,11 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
     let col2_x = MARGIN_LEFT + 260.0;
 
     layout.draw_text(col1_x, meta_y, "F2", 8.5, COLOR_MUTED_TEXT, "RECORD ID:");
+    // Helvetica (F1), not Courier: Courier's short centered hyphen reads like a middle dot.
     layout.draw_text(
         col1_x + 65.0,
         meta_y,
-        "F3",
+        "F1",
         8.5,
         COLOR_DARK_TEXT,
         &data.prediction_id.to_string(),
@@ -344,11 +358,7 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
 
     layout.move_down(13.0);
     let meta_y2 = layout.current_y();
-    let input_method_label = data
-        .input_method
-        .mode_label
-        .as_deref()
-        .unwrap_or(&data.input_method.method);
+    let input_method_label = data.input_method_label.as_str();
     layout.draw_text(
         col1_x,
         meta_y2,
@@ -517,15 +527,19 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
         COLOR_DARK_TEXT,
         "Ensemble Tree Vote Breakdown (400 trees):",
     );
-    layout.move_down(12.0);
+    layout.move_down(7.0);
 
-    let bar_h = 10.0;
+    let bar_h = 12.0;
     let bar_y = layout.current_y() - bar_h;
     let bar_w = CONTENT_WIDTH;
+    const WHITE: (f32, f32, f32) = (1.0, 1.0, 1.0);
 
+    // Pass 1: colored segments (Low, Intermediate, High), each labelled with its
+    // percentage when it is wide enough to hold the text.
+    let mut segments: Vec<(f32, f32)> = Vec::new(); // (x, width) of non-empty segments
     let mut current_x = MARGIN_LEFT;
     for (i, v) in data.votes.iter().enumerate() {
-        let seg_w = (v.confidence as f32 * bar_w).max(0.0);
+        let seg_w = (v.confidence as f32 * bar_w).clamp(0.0, bar_w);
         let col = match i {
             0 => COLOR_LOW,
             1 => COLOR_INTER,
@@ -533,11 +547,21 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
         };
         if seg_w > 0.0 {
             layout.draw_rect_filled(current_x, bar_y, seg_w, bar_h, col);
+            if seg_w >= 34.0 {
+                let pct = format!("{:.1}%", v.confidence * 100.0);
+                let tx = current_x + (seg_w - text_width(&pct, 7.5)) / 2.0;
+                layout.draw_text(tx, bar_y + 3.5, "F2", 7.5, WHITE, &pct);
+            }
+            segments.push((current_x, seg_w));
             current_x += seg_w;
         }
     }
+    // Pass 2: thin white dividers between adjacent segments.
+    for (x, _) in segments.iter().skip(1) {
+        layout.draw_line(*x, bar_y, *x, bar_y + bar_h, WHITE, 1.0);
+    }
     layout.draw_rect_stroked(MARGIN_LEFT, bar_y, bar_w, bar_h, COLOR_BORDER, 0.5);
-    layout.move_down(bar_h + 8.0);
+    layout.move_down(bar_h + 12.0);
 
     // Vote legends
     let leg_y = layout.current_y();
@@ -563,6 +587,8 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
     layout.draw_section_header("Electrophysiological Biomarkers");
 
     let table_header_h = 16.0;
+    // Raw control/test values only exist for Full Pipeline runs (from the simulator).
+    let show_raw_cols = data.is_pipeline;
     layout.ensure_space(table_header_h + 16.0 * 11.0 + 10.0);
 
     // Render Table Header
@@ -608,22 +634,24 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
             COLOR_DARK_TEXT,
             "Delta vs Control (%)",
         );
-        l.draw_text(
-            MARGIN_LEFT + 330.0,
-            y + 4.5,
-            "F2",
-            8.0,
-            COLOR_DARK_TEXT,
-            "Control (Raw)",
-        );
-        l.draw_text(
-            MARGIN_LEFT + 420.0,
-            y + 4.5,
-            "F2",
-            8.0,
-            COLOR_DARK_TEXT,
-            "Test (Raw)",
-        );
+        if show_raw_cols {
+            l.draw_text(
+                MARGIN_LEFT + 330.0,
+                y + 4.5,
+                "F2",
+                8.0,
+                COLOR_DARK_TEXT,
+                "Control (Raw)",
+            );
+            l.draw_text(
+                MARGIN_LEFT + 420.0,
+                y + 4.5,
+                "F2",
+                8.0,
+                COLOR_DARK_TEXT,
+                "Test (Raw)",
+            );
+        }
         l.move_down(table_header_h);
     };
 
@@ -658,7 +686,8 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
             &ratio_str,
         );
 
-        let sign = if b.change_pct >= 0.0 { "+" } else { "" };
+        // No sign for exactly zero ("0.00%"); change_pct is snapped to 0 when it rounds to 0.00.
+        let sign = if b.change_pct > 0.0 { "+" } else { "" };
         let delta_str = format!("{}{:.2}%", sign, b.change_pct);
         let delta_col = if b.change_pct.abs() > 20.0 {
             COLOR_HIGH
@@ -674,36 +703,40 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
             &delta_str,
         );
 
-        let ctrl_str = b
-            .control_val
-            .map(|v| format!("{:.4}", v))
-            .unwrap_or_else(|| "-".to_string());
-        layout.draw_text(
-            MARGIN_LEFT + 330.0,
-            row_y + 3.5,
-            "F1",
-            8.0,
-            COLOR_MUTED_TEXT,
-            &ctrl_str,
-        );
+        if show_raw_cols {
+            let ctrl_str = b
+                .control_val
+                .map(|v| format!("{:.4}", v))
+                .unwrap_or_else(|| "-".to_string());
+            layout.draw_text(
+                MARGIN_LEFT + 330.0,
+                row_y + 3.5,
+                "F1",
+                8.0,
+                COLOR_MUTED_TEXT,
+                &ctrl_str,
+            );
 
-        let raw_str = b
-            .raw_val
-            .map(|v| format!("{:.4}", v))
-            .unwrap_or_else(|| "-".to_string());
-        layout.draw_text(
-            MARGIN_LEFT + 420.0,
-            row_y + 3.5,
-            "F1",
-            8.0,
-            COLOR_MUTED_TEXT,
-            &raw_str,
-        );
+            let raw_str = b
+                .raw_val
+                .map(|v| format!("{:.4}", v))
+                .unwrap_or_else(|| "-".to_string());
+            layout.draw_text(
+                MARGIN_LEFT + 420.0,
+                row_y + 3.5,
+                "F1",
+                8.0,
+                COLOR_MUTED_TEXT,
+                &raw_str,
+            );
+        }
 
         layout.move_down(row_h);
     }
 
-    layout.move_down(6.0);
+    // The footnote baseline sits 12pt below the table so its glyphs (~5.5pt tall)
+    // keep clear of the last row's border.
+    layout.move_down(12.0);
     layout.draw_text(
         MARGIN_LEFT,
         layout.current_y(),
@@ -721,10 +754,10 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
     layout.draw_section_header("SHAP Feature Contributions");
 
     if data.has_shap {
-        let base_txt = format!(
-            "Base Value (Expected logit/output): {:.4}",
-            data.base_value.unwrap_or(0.0)
-        );
+        let base_txt = match data.base_value {
+            Some(bv) => format!("Base Value (Expected logit/output): {:.4}", bv),
+            None => "Base Value (Expected logit/output): Not recorded".to_string(),
+        };
         layout.draw_text(
             MARGIN_LEFT,
             layout.current_y(),
@@ -733,7 +766,26 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
             COLOR_MUTED_TEXT,
             &base_txt,
         );
-        layout.move_down(12.0);
+        layout.move_down(11.0);
+
+        // SHAP explains the predicted class: positive pushes toward it, negative away from it.
+        let tier_word = match data.verdict.as_str() {
+            "Low" | "Intermediate" | "High" => data.verdict.as_str(),
+            _ => "predicted tier",
+        };
+        let direction_note = format!(
+            "Positive values push the prediction toward {}; negative values push it away.",
+            tier_word
+        );
+        layout.draw_text(
+            MARGIN_LEFT,
+            layout.current_y(),
+            "F1",
+            7.5,
+            COLOR_MUTED_TEXT,
+            &direction_note,
+        );
+        layout.move_down(6.0);
 
         // Display top features with vector bars
         let max_shap_mag = data
@@ -762,7 +814,7 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
             layout.draw_text(
                 MARGIN_LEFT + 100.0,
                 y + 2.5,
-                "F3",
+                "F1",
                 8.0,
                 COLOR_DARK_TEXT,
                 &val_str,
@@ -771,18 +823,18 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
             // Vector impact bar
             let bar_len =
                 ((s.value.abs() as f32 / max_shap_mag) * max_bar_len).clamp(2.0, max_bar_len);
-            let (bar_col, _) = if s.value >= 0.0 {
-                (COLOR_HIGH, "Increases Risk")
+            let bar_col = if s.value >= 0.0 {
+                COLOR_HIGH
             } else {
-                (COLOR_SHAP_NEG, "Decreases Risk")
+                COLOR_SHAP_NEG
             };
 
             layout.draw_rect_filled(MARGIN_LEFT + 180.0, y + 3.0, bar_len, 7.0, bar_col);
 
             let impact_lbl = if s.value >= 0.0 {
-                "(+ Risk)"
+                format!("(toward {})", tier_word)
             } else {
-                "(- Risk)"
+                format!("(away from {})", tier_word)
             };
             layout.draw_text(
                 MARGIN_LEFT + 185.0 + bar_len,
@@ -790,7 +842,7 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
                 "F1",
                 7.5,
                 COLOR_MUTED_TEXT,
-                impact_lbl,
+                &impact_lbl,
             );
 
             layout.move_down(item_h);
@@ -829,21 +881,9 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
             );
         }
 
-        if let Some(eng) = &data.sim_engine_version {
-            layout.draw_text(
-                MARGIN_LEFT + 180.0,
-                p_y,
-                "F1",
-                8.5,
-                COLOR_MUTED_TEXT,
-                "Engine Version:",
-            );
-            layout.draw_text(MARGIN_LEFT + 255.0, p_y, "F2", 8.5, COLOR_DARK_TEXT, eng);
-        }
-
         if let Some(s) = data.sim_elapsed_s {
             layout.draw_text(
-                MARGIN_LEFT + 340.0,
+                MARGIN_LEFT + 180.0,
                 p_y,
                 "F1",
                 8.5,
@@ -851,7 +891,7 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
                 "Solver Duration:",
             );
             layout.draw_text(
-                MARGIN_LEFT + 420.0,
+                MARGIN_LEFT + 260.0,
                 p_y,
                 "F2",
                 8.5,
@@ -859,7 +899,43 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
                 &format!("{:.1} s", s),
             );
         }
-        layout.move_down(16.0);
+        layout.move_down(13.0);
+
+        // Engine version gets its own row and wraps, so long values cannot overlap other labels.
+        if let Some(eng) = &data.sim_engine_version {
+            let value_x = MARGIN_LEFT + 75.0;
+            // Width metrics are for regular Helvetica; the value is drawn bold (~10% wider),
+            // so wrap against a slightly narrower width.
+            let value_w = (MARGIN_LEFT + CONTENT_WIDTH - value_x) / 1.1;
+            // Wrap at spaces; a single unbreakable token longer than the row is truncated.
+            let lines: Vec<String> = wrap_text(eng, value_w, 8.5)
+                .iter()
+                .map(|l| truncate_text(l, value_w, 8.5))
+                .collect();
+            layout.ensure_space(11.0 * lines.len() as f32);
+            layout.draw_text(
+                MARGIN_LEFT,
+                layout.current_y(),
+                "F1",
+                8.5,
+                COLOR_MUTED_TEXT,
+                "Engine Version:",
+            );
+            for line in &lines {
+                layout.draw_text(
+                    value_x,
+                    layout.current_y(),
+                    "F2",
+                    8.5,
+                    COLOR_DARK_TEXT,
+                    line,
+                );
+                layout.move_down(11.0);
+            }
+            layout.move_down(2.0);
+        } else {
+            layout.move_down(3.0);
+        }
 
         // Per-dose table if available
         if !data.per_dose.is_empty() {
@@ -874,37 +950,59 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
             );
             layout.move_down(12.0);
 
+            // Column layout: dose label | first 4 raw metrics | simulation flags
+            let metrics_x = MARGIN_LEFT + 110.0;
+            let flags_x = MARGIN_LEFT + 395.0;
+            let metrics_max_w = flags_x - metrics_x - 8.0;
+            let flags_max_w = MARGIN_LEFT + CONTENT_WIDTH - flags_x;
+
             for pd in &data.per_dose {
                 layout.ensure_space(14.0);
+                let text_y = layout.current_y() - 10.0;
                 let conc_lbl = pd
                     .conc_nM
-                    .map(|c| format!("({:.1} nM)", c))
+                    .map(|c| format!(" ({:.1} nM)", c))
                     .unwrap_or_default();
-                let dose_head = format!("Dose {}: {}", pd.dose_label, conc_lbl);
+                let dose_head = format!("Dose {}{}", pd.dose_label, conc_lbl);
                 layout.draw_text(
                     MARGIN_LEFT + 6.0,
-                    layout.current_y() - 10.0,
+                    text_y,
                     "F2",
                     8.0,
                     COLOR_DARK_TEXT,
-                    &dose_head,
+                    &truncate_text(&dose_head, metrics_x - MARGIN_LEFT - 10.0, 8.0),
                 );
 
                 let metric_summary: Vec<String> = pd
                     .metrics
                     .iter()
                     .take(4)
-                    .map(|(k, v)| format!("{}={:.3}", k, v))
+                    .map(|(k, v)| format!("{}={}", k, format_metric(*v)))
                     .collect();
-                let met_str = metric_summary.join("  |  ");
-                layout.draw_text(
-                    MARGIN_LEFT + 150.0,
-                    layout.current_y() - 10.0,
-                    "F1",
-                    8.0,
-                    COLOR_MUTED_TEXT,
-                    &met_str,
-                );
+                let met_str = truncate_text(&metric_summary.join("  |  "), metrics_max_w, 8.0);
+                layout.draw_text(metrics_x, text_y, "F1", 8.0, COLOR_MUTED_TEXT, &met_str);
+
+                if !pd.flags.is_empty() {
+                    let raised: Vec<String> = pd
+                        .flags
+                        .iter()
+                        .filter(|(_, n)| *n != 0)
+                        .map(|(name, n)| format!("{}={}", name, n))
+                        .collect();
+                    let (flag_str, flag_col) = if raised.is_empty() {
+                        ("Flags: none".to_string(), COLOR_MUTED_TEXT)
+                    } else {
+                        (format!("Flags: {}", raised.join(", ")), COLOR_HIGH)
+                    };
+                    layout.draw_text(
+                        flags_x,
+                        text_y,
+                        "F1",
+                        8.0,
+                        flag_col,
+                        &truncate_text(&flag_str, flags_max_w, 8.0),
+                    );
+                }
 
                 layout.move_down(13.0);
             }
@@ -933,7 +1031,7 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
         c.begin_text();
         c.set_font(Name(b"F1"), 8.0);
         c.next_line(MARGIN_LEFT + CONTENT_WIDTH - 60.0, MARGIN_BOTTOM - 12.0);
-        c.show(Str(escape_pdf_string(&page_str).as_bytes()));
+        c.show(Str(&encode_winansi(&page_str)));
         c.end_text();
 
         // Disclaimer & Model version note (left aligned)
@@ -1015,4 +1113,34 @@ pub fn generate_pdf(data: &ExportData) -> Result<Vec<u8>, AppError> {
     }
 
     Ok(pdf.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_encode_winansi() {
+        // Parentheses and backslashes pass through untouched (pdf-writer escapes them).
+        assert_eq!(encode_winansi("Timestamp (UTC)"), b"Timestamp (UTC)".to_vec());
+        assert_eq!(encode_winansi("a\\b"), b"a\\b".to_vec());
+        // Latin-1 characters become ONE byte (not two UTF-8 bytes).
+        assert_eq!(encode_winansi("é"), vec![0xE9]);
+        assert_eq!(encode_winansi("°C"), vec![0xB0, b'C']);
+        // Newline -> space, CR dropped.
+        assert_eq!(encode_winansi("a\r\nb"), b"a b".to_vec());
+        // Outside Latin-1 and C1 controls -> '?'.
+        assert_eq!(encode_winansi("Δ😀"), b"??".to_vec());
+        assert_eq!(encode_winansi("\u{0085}"), b"?".to_vec());
+        // UUID hyphens stay ASCII 0x2D.
+        assert_eq!(encode_winansi("54caaca5-f455"), b"54caaca5-f455".to_vec());
+    }
+
+    #[test]
+    fn test_format_metric() {
+        assert_eq!(format_metric(52.4230446), "52.423");
+        assert_eq!(format_metric(-88.0121), "-88.012");
+        assert_eq!(format_metric(0.0), "0.000");
+        assert_eq!(format_metric(0.000251721), "2.517e-4");
+    }
 }

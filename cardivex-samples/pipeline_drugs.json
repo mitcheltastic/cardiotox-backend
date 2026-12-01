@@ -1,0 +1,544 @@
+{
+    "dose_mode": "mean_of_doses",
+    "doses": [
+        1.0,
+        2.0,
+        3.0,
+        4.0
+    ],
+    "drugs": {
+        "astemizole": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 0.26,
+            "herg": {
+                "Kmax": 77530,
+                "Ku": 0.00003073,
+                "Vhalf": -1.001,
+                "halfmax": 169600,
+                "n": 0.6762
+            },
+            "ic50": {
+                "ICaL_IC50": 972,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 786.5,
+                "INaL_h": 1.98,
+                "INa_IC50": 1862,
+                "INa_h": 1.98
+            }
+        },
+        "azimilide": {
+            "cipa_risk": "high",
+            "cmax_nM": 70,
+            "herg": {
+                "Kmax": 78990,
+                "Ku": 0.007555,
+                "Vhalf": -10.16,
+                "halfmax": 1296000,
+                "n": 0.5785
+            },
+            "ic50": {
+                "ICaL_IC50": 9587,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 3700,
+                "INaL_h": 1.352,
+                "INa_IC50": 18970,
+                "INa_h": 1.98
+            }
+        },
+        "bepridil": {
+            "cipa_risk": "high",
+            "cmax_nM": 33,
+            "herg": {
+                "Kmax": 5594000,
+                "Ku": 0.0001719,
+                "Vhalf": -61.34,
+                "halfmax": 147200000,
+                "n": 0.9374
+            },
+            "ic50": {
+                "ICaL_IC50": 21230,
+                "ICaL_h": 0.505,
+                "INaL_IC50": 7943000000,
+                "INaL_h": 1.98,
+                "INa_IC50": 7943000000,
+                "INa_h": 1.008
+            }
+        },
+        "chlorpromazine": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 38,
+            "herg": {
+                "Kmax": 157900,
+                "Ku": 0.04671,
+                "Vhalf": -14.45,
+                "halfmax": 43510000,
+                "n": 0.8871
+            },
+            "ic50": {
+                "ICaL_IC50": 6632,
+                "ICaL_h": 1.478,
+                "INaL_IC50": 669.7,
+                "INaL_h": 1.779,
+                "INa_IC50": 10340,
+                "INa_h": 1.356
+            }
+        },
+        "cisapride": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 2.6,
+            "herg": {
+                "Kmax": 10.22,
+                "Ku": 0.0004161,
+                "Vhalf": -167.4,
+                "halfmax": 42.32,
+                "n": 0.9615
+            },
+            "ic50": {
+                "ICaL_IC50": 7943000000,
+                "ICaL_h": 1.196,
+                "INaL_IC50": 456.2,
+                "INaL_h": 1.817,
+                "INa_IC50": 6248,
+                "INa_h": 0.8854
+            }
+        },
+        "clarithromycin": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 1206,
+            "herg": {
+                "Kmax": 68.65,
+                "Ku": 0.01517,
+                "Vhalf": -161.7,
+                "halfmax": 56880,
+                "n": 0.7455
+            },
+            "ic50": {
+                "ICaL_IC50": 128900,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 269100,
+                "INaL_h": 1.335,
+                "INa_IC50": 243300,
+                "INa_h": 1.98
+            }
+        },
+        "clozapine": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 71,
+            "herg": {
+                "Kmax": 6.331,
+                "Ku": 0.02552,
+                "Vhalf": -8.325,
+                "halfmax": 33760,
+                "n": 1.314
+            },
+            "ic50": {
+                "ICaL_IC50": 4477,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 2235,
+                "INaL_h": 1.347,
+                "INa_IC50": 9338,
+                "INa_h": 1.889
+            }
+        },
+        "diltiazem": {
+            "cipa_risk": "low",
+            "cmax_nM": 122,
+            "herg": {
+                "Kmax": 182500,
+                "Ku": 0.282,
+                "Vhalf": -90.65,
+                "halfmax": 667700000,
+                "n": 0.9382
+            },
+            "ic50": {
+                "ICaL_IC50": 31030,
+                "ICaL_h": 1.176,
+                "INaL_IC50": 3038,
+                "INaL_h": 1.081,
+                "INa_IC50": 19700,
+                "INa_h": 1.275
+            }
+        },
+        "disopyramide": {
+            "cipa_risk": "high",
+            "cmax_nM": 742,
+            "herg": {
+                "Kmax": 1.756,
+                "Ku": 0.0364,
+                "Vhalf": -72.32,
+                "halfmax": 1560000,
+                "n": 1.999
+            },
+            "ic50": {
+                "ICaL_IC50": 110000,
+                "ICaL_h": 0.8718,
+                "INaL_IC50": 20050,
+                "INaL_h": 0.7218,
+                "INa_IC50": 73110,
+                "INa_h": 0.9003
+            }
+        },
+        "dofetilide": {
+            "cipa_risk": "high",
+            "cmax_nM": 2,
+            "herg": {
+                "Kmax": 35.1,
+                "Ku": 0.00001816,
+                "Vhalf": -1,
+                "halfmax": 216.6,
+                "n": 1.08
+            },
+            "ic50": {
+                "ICaL_IC50": 7943000000,
+                "ICaL_h": 1.097,
+                "INaL_IC50": 18350,
+                "INaL_h": 0.505,
+                "INa_IC50": 710.3,
+                "INa_h": 1.98
+            }
+        },
+        "domperidone": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 19,
+            "herg": {
+                "Kmax": 677100,
+                "Ku": 0.0002305,
+                "Vhalf": -24.19,
+                "halfmax": 3576000,
+                "n": 0.6137
+            },
+            "ic50": {
+                "ICaL_IC50": 14120,
+                "ICaL_h": 1.291,
+                "INaL_IC50": 669,
+                "INaL_h": 0.8924,
+                "INa_IC50": 6659,
+                "INa_h": 1.425
+            }
+        },
+        "droperidol": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 6.33,
+            "herg": {
+                "Kmax": 15.85,
+                "Ku": 0.001267,
+                "Vhalf": -78.78,
+                "halfmax": 90.09,
+                "n": 0.5489
+            },
+            "ic50": {
+                "ICaL_IC50": 7427,
+                "ICaL_h": 0.9114,
+                "INaL_IC50": 530.8,
+                "INaL_h": 1.017,
+                "INa_IC50": 8063,
+                "INa_h": 1.067
+            }
+        },
+        "ibutilide": {
+            "cipa_risk": "high",
+            "cmax_nM": 100,
+            "herg": {
+                "Kmax": 14.45,
+                "Ku": 0.00006104,
+                "Vhalf": -9.817,
+                "halfmax": 35.07,
+                "n": 0.902
+            },
+            "ic50": {
+                "ICaL_IC50": 31200,
+                "ICaL_h": 0.9494,
+                "INaL_IC50": 811,
+                "INaL_h": 0.9446,
+                "INa_IC50": 6957,
+                "INa_h": 0.6987
+            }
+        },
+        "loratadine": {
+            "cipa_risk": "low",
+            "cmax_nM": 0.45,
+            "herg": {
+                "Kmax": 98960,
+                "Ku": 0.01055,
+                "Vhalf": -1,
+                "halfmax": 106500000,
+                "n": 0.8403
+            },
+            "ic50": {
+                "ICaL_IC50": 2652,
+                "ICaL_h": 1.522,
+                "INaL_IC50": 2187,
+                "INaL_h": 1.087,
+                "INa_IC50": 18180,
+                "INa_h": 1.98
+            }
+        },
+        "metoprolol": {
+            "cipa_risk": "low",
+            "cmax_nM": 1800,
+            "herg": {
+                "Kmax": 82210,
+                "Ku": 0.9785,
+                "Vhalf": -86.19,
+                "halfmax": 53800000,
+                "n": 0.6873
+            },
+            "ic50": {
+                "ICaL_IC50": 391000,
+                "ICaL_h": 0.8924,
+                "INaL_IC50": 24350,
+                "INaL_h": 0.7559,
+                "INa_IC50": 148800,
+                "INa_h": 1.004
+            }
+        },
+        "mexiletine": {
+            "cipa_risk": "low",
+            "cmax_nM": 4129,
+            "herg": {
+                "Kmax": 15,
+                "Ku": 0.07114,
+                "Vhalf": -87.51,
+                "halfmax": 723000,
+                "n": 1.139
+            },
+            "ic50": {
+                "ICaL_IC50": 176100,
+                "ICaL_h": 0.8571,
+                "INaL_IC50": 4669,
+                "INaL_h": 0.982,
+                "INa_IC50": 67500,
+                "INa_h": 1.244
+            }
+        },
+        "nifedipine": {
+            "cipa_risk": "low",
+            "cmax_nM": 7.7,
+            "herg": {
+                "Kmax": 1.029,
+                "Ku": 0.3565,
+                "Vhalf": -23.05,
+                "halfmax": 130200,
+                "n": 0.9613
+            },
+            "ic50": {
+                "ICaL_IC50": 33.89,
+                "ICaL_h": 0.8526,
+                "INaL_IC50": 781.5,
+                "INaL_h": 0.7852,
+                "INa_IC50": 41720,
+                "INa_h": 1.538
+            }
+        },
+        "nitrendipine": {
+            "cipa_risk": "low",
+            "cmax_nM": 3.02,
+            "herg": {
+                "Kmax": 1.847,
+                "Ku": 0.991,
+                "Vhalf": -68.23,
+                "halfmax": 15820000,
+                "n": 1.561
+            },
+            "ic50": {
+                "ICaL_IC50": 527.1,
+                "ICaL_h": 0.6373,
+                "INaL_IC50": 356.2,
+                "INaL_h": 0.8922,
+                "INa_IC50": 10410,
+                "INa_h": 1.211
+            }
+        },
+        "ondansetron": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 139,
+            "herg": {
+                "Kmax": 172000,
+                "Ku": 0.02324,
+                "Vhalf": -82.2,
+                "halfmax": 52240000,
+                "n": 0.891
+            },
+            "ic50": {
+                "ICaL_IC50": 103900,
+                "ICaL_h": 0.505,
+                "INaL_IC50": 6830,
+                "INaL_h": 1.251,
+                "INa_IC50": 21170,
+                "INa_h": 1.98
+            }
+        },
+        "pimozide": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 0.431,
+            "herg": {
+                "Kmax": 12.74,
+                "Ku": 0.00004288,
+                "Vhalf": -71.47,
+                "halfmax": 5.314,
+                "n": 0.57
+            },
+            "ic50": {
+                "ICaL_IC50": 443.3,
+                "ICaL_h": 1.151,
+                "INaL_IC50": 6624,
+                "INaL_h": 0.5151,
+                "INa_IC50": 7943000000,
+                "INa_h": 1.235
+            }
+        },
+        "quinidine": {
+            "cipa_risk": "high",
+            "cmax_nM": 3237,
+            "herg": {
+                "Kmax": 275.7,
+                "Ku": 0.004103,
+                "Vhalf": -61.35,
+                "halfmax": 53830,
+                "n": 0.8488
+            },
+            "ic50": {
+                "ICaL_IC50": 30290,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 2359,
+                "INaL_h": 0.9002,
+                "INa_IC50": 16620,
+                "INa_h": 1.377
+            }
+        },
+        "ranolazine": {
+            "cipa_risk": "low",
+            "cmax_nM": 1948.2,
+            "herg": {
+                "Kmax": 52.84,
+                "Ku": 0.02035,
+                "Vhalf": -94.99,
+                "halfmax": 143000,
+                "n": 0.9532
+            },
+            "ic50": {
+                "ICaL_IC50": 187800,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 5946,
+                "INaL_h": 0.9904,
+                "INa_IC50": 82430,
+                "INa_h": 1.058
+            }
+        },
+        "risperidone": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 1.81,
+            "herg": {
+                "Kmax": 3.726,
+                "Ku": 0.0009118,
+                "Vhalf": -72.15,
+                "halfmax": 93.16,
+                "n": 0.8593
+            },
+            "ic50": {
+                "ICaL_IC50": 8503,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 3301,
+                "INaL_h": 1.98,
+                "INa_IC50": 7943000000,
+                "INa_h": 1.389
+            }
+        },
+        "sotalol": {
+            "cipa_risk": "high",
+            "cmax_nM": 14690,
+            "herg": {
+                "Kmax": 96190,
+                "Ku": 0.02225,
+                "Vhalf": -51.5,
+                "halfmax": 385600000,
+                "n": 0.7513
+            },
+            "ic50": {
+                "ICaL_IC50": 14290000,
+                "ICaL_h": 0.9927,
+                "INaL_IC50": 7943000000,
+                "INaL_h": 1.98,
+                "INa_IC50": 49180000,
+                "INa_h": 0.6235
+            }
+        },
+        "tamoxifen": {
+            "cipa_risk": "low",
+            "cmax_nM": 21,
+            "herg": {
+                "Kmax": 4.429,
+                "Ku": 0.006673,
+                "Vhalf": -1,
+                "halfmax": 144900,
+                "n": 1.715
+            },
+            "ic50": {
+                "ICaL_IC50": 3944,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 4515,
+                "INaL_h": 1.98,
+                "INa_IC50": 9227,
+                "INa_h": 1.98
+            }
+        },
+        "terfenadine": {
+            "cipa_risk": "intermediate",
+            "cmax_nM": 4,
+            "herg": {
+                "Kmax": 102200,
+                "Ku": 0.00007788,
+                "Vhalf": -81.63,
+                "halfmax": 409500,
+                "n": 0.6502
+            },
+            "ic50": {
+                "ICaL_IC50": 942.5,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 98.68,
+                "INaL_h": 1.137,
+                "INa_IC50": 7910000000,
+                "INa_h": 0.8124
+            }
+        },
+        "vandetanib": {
+            "cipa_risk": "high",
+            "cmax_nM": 255.4,
+            "herg": {
+                "Kmax": 25.67,
+                "Ku": 0.01765,
+                "Vhalf": -41.57,
+                "halfmax": 797.7,
+                "n": 0.7128
+            },
+            "ic50": {
+                "ICaL_IC50": 3829,
+                "ICaL_h": 1.98,
+                "INaL_IC50": 4654,
+                "INaL_h": 1.812,
+                "INa_IC50": 6335,
+                "INa_h": 1.98
+            }
+        },
+        "verapamil": {
+            "cipa_risk": "low",
+            "cmax_nM": 81,
+            "herg": {
+                "Kmax": 1694000,
+                "Ku": 0.0008165,
+                "Vhalf": -97.08,
+                "halfmax": 335600000,
+                "n": 1.043
+            },
+            "ic50": {
+                "ICaL_IC50": 3218,
+                "ICaL_h": 0.5251,
+                "INaL_IC50": 974,
+                "INaL_h": 1.203,
+                "INa_IC50": 4172,
+                "INa_h": 1.98
+            }
+        }
+    },
+    "ok": true
+}
